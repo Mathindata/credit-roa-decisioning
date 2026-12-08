@@ -50,3 +50,21 @@ def test_validation_rejects_bad_input(client):
     bad = dict(STRONG, fico_range_low=200)
     assert client.post("/score", json=bad).status_code == 422
     assert client.post("/score", json=dict(STRONG, term=60)).status_code == 422
+
+
+def test_reasons_point_at_risky_features(client):
+    w = client.post("/score", json=WEAK).json()
+    assert 1 <= len(w["reasons"]) <= 3
+    assert all(r["contribution"] > 0 for r in w["reasons"])
+
+
+def test_rejects_inconsistent_or_unknown_input(client):
+    assert client.post("/score", json=dict(STRONG, fico_range_high=300)).status_code == 422
+    assert client.post("/score", json=dict(STRONG, issue_d="string")).status_code == 422
+    assert client.post("/score", json=dict(STRONG, bureau={"additionalProp1": 0})).status_code == 422
+    assert client.post("/score", json=dict(STRONG, earliest_cr_line="Jan-2020")).status_code == 422
+
+
+def test_docs_example_is_valid(client):
+    from creditroa.api import EXAMPLE
+    assert client.post("/score", json=EXAMPLE).status_code == 200

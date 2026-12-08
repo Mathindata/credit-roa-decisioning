@@ -78,7 +78,22 @@ def make_synthetic(rows: int = 60_000, seed: int = 0) -> pd.DataFrame:
     unfinished = (issue + pd.to_timedelta(months * 30, unit="D")) > pd.Timestamp("2018-12-31")
     status = np.where(unfinished & (rng.random(n) < 0.7), "Current", status)
 
+    # a few credit-report fields: present only from 2012 on, and carrying part of
+    # the hidden risk that the basic columns miss (like a real bureau file)
+    hidden = z + rng.normal(0, 0.5, n)
+    bureau = {
+        "acc_open_past_24mths": rng.poisson(np.exp(1.2 + 0.25 * hidden.clip(-3, 3))),
+        "bc_util": (100 / (1 + np.exp(-(0.6 * hidden + rng.normal(0, 1, n))))).round(1),
+        "mths_since_recent_inq": rng.exponential(np.exp(2 - 0.3 * hidden.clip(-3, 3))).round(),
+        "tot_hi_cred_lim": (annual_inc * rng.uniform(1, 4, n)).round(),
+        "num_tl_op_past_12m": rng.poisson(np.exp(0.6 + 0.2 * hidden.clip(-3, 3))),
+    }
+    before = np.asarray(year) < 2012
+    for k, v in bureau.items():
+        bureau[k] = np.where(before, np.nan, v.astype(float))
+
     return pd.DataFrame({
+        **bureau,
         "id": np.arange(1, n + 1),
         "issue_d": issue.strftime("%b-%Y"),
         "term": term,

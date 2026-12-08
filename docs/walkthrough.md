@@ -33,6 +33,23 @@ loans that would have made money, so total profit eventually falls. A business p
 point on this curve. Here we pick the h that maximizes total profit on the validation
 year while approving at least 50% of applicants (`--min-approval`).
 
+### Why a cost of funds is needed
+
+The money lent is not free: a lender borrows it or could invest it elsewhere.
+Say that costs `k` per year. A 36-month amortizing loan of A dollars has about A/2
+outstanding over 3 years, so it uses about 1.5 dollar-years of capital per dollar lent.
+The funding cost per dollar lent is then c = 1.5 k (c = 0.06 for k = 4%).
+Net profit of a loan is A (r - c), so a loan adds expected net profit exactly when
+E[r] > c. **If p is calibrated, the best hurdle is h = c.**
+
+The training script picks h on the validation year by maximizing realized net profit,
+and prints the chosen h next to c. If the two are close, the model's probabilities
+can be used as numbers, which is a direct business check of calibration.
+
+Without a cost of funds (c = 0), the rule approves every loan with E[r] > 0. Lending
+Club already charged riskier people higher rates, so nearly every LC-approved loan has
+E[r] > 0, and the model has nothing to decline. That is what the first real run showed.
+
 ### Where r_good and r_bad come from
 
 * r_good: repaid loans pay interest, but many borrowers pay early, so they earn less
@@ -149,3 +166,44 @@ model learns "risk among LC-approved people". Declining some of these is a fair
 backtest; approving people LC declined is not, because we never saw how they behave.
 This is called reject inference, and real lenders handle it with small randomized
 approval tests. Worth mentioning in an interview.
+
+## 10. Reason codes (`models.py`, `ScoringModel.contributions`)
+
+A lender has to tell a declined applicant the main reasons. For a tree ensemble, the exact
+tool is the Shapley value. Write the model's raw output (log-odds of default) as f(x).
+For one applicant, the Shapley value of feature j is the average, over all orders in which
+the features could be "revealed", of how much revealing feature j changes the expected
+output. Two properties make it the right tool here:
+
+* **They add up:** f(x) = E[f] + sum over j of phi_j. Every bit of the score is assigned to
+  some feature, nothing is left over. A test checks this.
+* **For trees they are exact and fast.** XGBoost computes them with TreeSHAP
+  (`pred_contribs=True`), no sampling, no extra library.
+
+For the GLM the same idea is simply phi_j = b_j * (x_j - average x_j). Centering matters:
+without it, everyone in the most common category would get a large "reason" for nothing.
+
+One-hot columns are summed back into their original feature (all `purpose_*` columns become
+`purpose`). The API returns the 3 features with the largest positive phi_j, the ones that
+pushed this person's risk up the most, with plain-language labels from `config.REASON_LABELS`.
+
+The calibrated probability is a monotone function of f(x), so a feature that raises f(x)
+also raises the calibrated p. The reasons stay valid after calibration.
+
+## 11. Monotone constraints (`config.MONOTONE`, `--monotone`)
+
+A tree model can learn odd shapes from a few unusual loans: for example, predicted risk
+dipping at a very high DTI. With a monotone constraint, XGBoost only accepts splits that keep
+the model's output non-decreasing (or non-increasing) in that feature, everything else held
+fixed. A test checks that predicted risk never falls as DTI rises.
+
+Why bother if AUC barely moves (check your run): the model matches what credit analysts and
+regulators expect, an applicant cannot get a better score by looking worse on one feature,
+and reason codes point in sensible directions.
+
+## 12. Refit for deployment (`--deploy-refit`)
+
+The time split answers "how good would this have been?". Once that is answered, the newest
+data should not be wasted: the served model is refit on the training and validation years,
+and its two calibrators and the hurdle are fit on the newest year (2015). The reported numbers
+stay those of the evaluation run, because the refit model has no untouched test year left.

@@ -8,3 +8,12 @@ __pycache__/
 .venv/
 .pytest_cache/
 kaggle.json
+models_lc/
+reports_lc/
+models_bureau/
+reports_bureau/
+models_bureau_lc/
+reports_bureau_lc/
+models_*/
+reports_*/
+*.zip

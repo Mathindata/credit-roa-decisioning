@@ -74,6 +74,13 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     first_line = _lc_date(out["earliest_cr_line"])
     out["credit_history_years"] = (issue - first_line).dt.days / 365.25
 
+    for col in C.BUREAU_COUNT_COLUMNS + C.BUREAU_MONEY_COLUMNS:
+        if col not in out:
+            out[col] = np.nan
+        out[col] = _to_float_pct(out[col])
+    for col in C.BUREAU_MONEY_COLUMNS:
+        out[f"log_{col}"] = np.log1p(out[col].clip(lower=0))
+
     for col in C.CATEGORICAL_FEATURES + C.LC_PRICING_CATEGORICAL:
         if col not in out:
             out[col] = "missing"
@@ -121,9 +128,24 @@ def time_split(d: pd.DataFrame):
     return train.reset_index(drop=True), valid.reset_index(drop=True), test.reset_index(drop=True)
 
 
-def feature_lists(use_lc_pricing: bool = False):
+def bureau_coverage(d: pd.DataFrame) -> pd.DataFrame:
+    """Share of loans with each bureau field present, by issue year."""
+    cols = C.BUREAU_COUNT_COLUMNS + C.BUREAU_MONEY_COLUMNS
+    cov = d[cols].notna().groupby(d["issue_d"].dt.year).mean()
+    # Median over the fields that exist at all. Median, not mean, because some
+    # fields are missing for a good reason (mths_since_last_record is empty for
+    # people who never had a public record), and that should not hide the year
+    # when Lending Club started recording the bureau file.
+    present = cov.columns[cov.max() > 0]
+    cov["typical"] = cov[present].median(axis=1) if len(present) else 0.0
+    return cov
+
+
+def feature_lists(use_lc_pricing: bool = False, use_bureau: bool = False):
     num = list(C.NUMERIC_FEATURES)
     cat = list(C.CATEGORICAL_FEATURES)
+    if use_bureau:
+        num += C.BUREAU_NUMERIC
     if use_lc_pricing:
         num += C.LC_PRICING_NUMERIC
         cat += C.LC_PRICING_CATEGORICAL

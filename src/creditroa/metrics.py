@@ -43,3 +43,39 @@ def score_all(y, p) -> dict:
         "mean_pred": float(p.mean()),
         "default_rate": float(np.mean(y)),
     }
+
+
+def return_reliability(exp_ret, realized, n_bins: int = 10) -> pd.DataFrame:
+    """Same idea as reliability_table, but for the quantity the DECISION uses:
+    predicted expected return E[r] vs the return the loans actually made.
+    gap = realized - predicted. Positive gap: the model was too pessimistic."""
+    df = pd.DataFrame({"er": np.asarray(exp_ret), "r": np.asarray(realized)})
+    df["bin"] = pd.qcut(df["er"].rank(method="first"), n_bins, labels=False)
+    t = df.groupby("bin").agg(er_mean=("er", "mean"), r_mean=("r", "mean"), n=("r", "size"))
+    t["gap"] = t["r_mean"] - t["er_mean"]
+    return t.reset_index()
+
+
+def return_calibration_summary(exp_ret, realized) -> dict:
+    """Least-squares line  realized = a + b * E[r].
+    Perfect return calibration: a = 0 and b = 1 (the points sit on the diagonal).
+    b < 1 means predicted returns are too spread out; a > 0 with b near 1 means
+    a constant pessimistic bias."""
+    er, r = np.asarray(exp_ret, dtype=float), np.asarray(realized, dtype=float)
+    b, a = np.polyfit(er, r, 1)
+    return {"intercept": float(a), "slope": float(b),
+            "mean_predicted": float(er.mean()), "mean_realized": float(r.mean()),
+            "mean_gap": float(r.mean() - er.mean())}
+
+
+def gap_by_group(exp_ret, realized, groups, low_quantile: float = 0.2) -> pd.DataFrame:
+    """Among the loans the model likes LEAST (bottom `low_quantile` of E[r],
+    the ones near the decline line), average gap per group (e.g. LC grade).
+    Used to test the missing-information idea: if LC knew something good about
+    some of these borrowers, the gap is positive for the better LC grades."""
+    df = pd.DataFrame({"er": np.asarray(exp_ret), "r": np.asarray(realized),
+                       "g": np.asarray(groups)})
+    low = df[df["er"] <= df["er"].quantile(low_quantile)]
+    t = low.groupby("g").agg(n=("r", "size"), er_mean=("er", "mean"), r_mean=("r", "mean"))
+    t["gap"] = t["r_mean"] - t["er_mean"]
+    return t[t["n"] >= 100].reset_index().rename(columns={"g": "group"})
