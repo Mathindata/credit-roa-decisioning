@@ -1,42 +1,63 @@
 # Credit ROA decisioning
 
-Approve or decline a consumer loan by its **expected return per dollar lent**, not just its
-default score. Built on Lending Club loans (36-month terms, 2007 to 2015) and served as a
-FastAPI service in Docker.
+**Approve or decline a consumer loan by its expected return per dollar lent, not just its default score.**
 
+[![ci](https://github.com/Mathindata/credit-roa-decisioning/actions/workflows/ci.yml/badge.svg)](https://github.com/Mathindata/credit-roa-decisioning/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.11%20to%203.13-blue)
+![xgboost](https://img.shields.io/badge/model-XGBoost%20%2B%20GLM-orange)
+![fastapi](https://img.shields.io/badge/serving-FastAPI%20%2B%20Docker-teal)
+
+Built on 620,000 Lending Club loans (36-month terms, 2007 to 2015), tested on a year the model
+never saw, and served as a FastAPI service in Docker with a reason for every decision.
+
+| | |
+|---|---|
+| **Net profit on 2015 loans** | $25.6M for the served model vs $12.8M approving everyone (**2x**) |
+| **Loans declined** | 14.8%, the ones whose expected return was below the cost of funds |
+| **Default probability** | AUC 0.685, calibration error 0.011 on the test year |
+| **Biggest single gain** | a calibration check showed the model lacked credit-report data; adding it took net profit from $16.0M to $27.8M |
+
+![Net profit by model](docs/figures/net_profit_by_model.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Loan application<br/>+ credit report] --> B[Features known<br/>on application day]
+    B --> C[P default<br/>XGBoost or GLM]
+    C --> D[Calibrate p<br/>isotonic, later year]
+    D --> E["E[r] = (1-p)·r_good + p·r_bad"]
+    E --> F["Calibrate E[r]<br/>isotonic, later year"]
+    F --> G{"E[r] ≥ cost of funds?"}
+    G -->|yes| H[Approve]
+    G -->|no| I[Decline]
+    C -.-> J[Top 3 reasons<br/>TreeSHAP]
+    J -.-> H
+    J -.-> I
 ```
-application ──> features ──> P(default) ──> calibrated P ──> E[return] ──> calibrated E[r] ──> approve / decline
-                (known at     GLM or         isotonic, fit     (1-p)·r_good    isotonic, fit       E[r] >= hurdle
-                 apply time)  XGBoost        on a later year   + p·r_bad       on a later year     + top 3 reasons
-```
 
-What it shows:
+1. **Only information known on the application day.** About 55 fields: the application
+   (income, DTI, FICO, purpose, ...) and the credit report pulled at application (recent
+   accounts, card usage, inquiries, limits). Payment history after the loan starts is never a
+   feature. Tests enforce this.
+2. **Split by time.** Fit on 2013, calibrate and choose the decision threshold on 2014, report
+   once on 2015. Real use is always "learn from the past, decide about the future".
+3. **Probability of default** from XGBoost (with monotone constraints, so for example higher
+   DTI can never lower predicted risk) and from logistic regression as a baseline.
+4. **Expected return per dollar lent.** A repaid loan earns about r_good, which grows with
+   the interest rate; a defaulted loan loses about r_bad. E[r] = (1 - p) r_good + p r_bad.
+5. **The decision.** Money is not free: at 4% a year, a 36-month loan costs about 0.06 per
+   dollar lent. A loan adds value exactly when E[r] > 0.06.
+6. **Reasons.** Exact Shapley values split each applicant's score into one contribution per
+   feature. The API returns the 3 that raised the risk most, because a lender has to tell a
+   declined applicant why.
 
-* **Leakage-safe features.** Only columns known on the application day, including the
-  application-time credit report. Tests enforce it.
-* **Time-based split.** Fit on the past, calibrate and tune on 2014, test once on 2015.
-* **GLM vs gradient boosting** for probability of default, with optional monotone constraints.
-* **Probabilistic calibration** of both the default probability and the expected return,
-  with AUC, Brier, log loss, ECE and reliability plots.
-* **A decision layer.** Expected return from p and the loan rate, a cost of funds, a hurdle
-  chosen to maximize net profit, and a backtest of ROA and net profit vs approval rate on
-  realized loan outcomes.
-* **Reason codes.** Every decision comes with the 3 factors that raised predicted risk most
-  (exact TreeSHAP values from XGBoost).
-* **Diagnosis, not just scores.** A return-calibration check found that the model was missing
-  information Lending Club had; adding credit-report fields fixed most of it.
-* **LTV structure.** First-loan value plus discounted repeat loans, under stated assumptions.
-* **Serving.** FastAPI with input validation, batch scoring, a small live monitor, Docker, CI,
-  and a final refit that rolls the training window forward for deployment.
-
-The math and the reasons behind each choice are in [docs/walkthrough.md](docs/walkthrough.md).
+The math behind each step, from first principles: [docs/walkthrough.md](docs/walkthrough.md).
 
 ## Results
 
-Lending Club 36-month loans with a final outcome. Calibrate and choose the hurdle on loans
-issued in 2014 (162,570), test once on 2015 (283,026). Cost of funds 4% a year, which is 0.06
-per dollar lent over the life of a 36-month loan. All numbers are on the 2015 test year,
-from realized loan outcomes.
+All numbers are on the 2015 test year (283,026 loans), from what the loans actually paid back.
+Calibration and the threshold were chosen on 2014 (162,570 loans).
 
 | XGBoost inputs | trained on | AUC | approves | net ROA | net profit |
 |---|---|---|---|---|---|
@@ -44,17 +65,18 @@ from realized loan outcomes.
 | basic application fields | 2007 to 2013 | 0.665 | 93.4% | 0.47% | $16.0M |
 | basic application fields | 2013 only | 0.665 | 90.8% | 0.48% | $16.0M |
 | basic + LC grade and rate | 2007 to 2013 | 0.686 | 87.5% | 0.60% | $19.4M |
-| **basic + credit report** | **2013 only** | **0.686** | **82.9%** | **0.91%** | **$27.8M (+117%)** |
-| basic + credit report, monotone constraints | 2013 only | 0.685 | 85.2% | 0.82% | $25.6M (+100%) |
+| basic + credit report | 2013 only | 0.686 | 82.9% | 0.91% | $27.8M |
+| **basic + credit report, monotone (served)** | **2013 only** | **0.685** | **85.2%** | **0.82%** | **$25.6M** |
 | basic + credit report + LC grade | 2013 only | 0.698 | 75.3% | 1.16% | $32.2M |
 
 Net ROA = (realized profit minus cost of funds) / amount lent. The GLM is close behind in
-every row (AUC 0.683 with the credit report).
+every row (AUC 0.683 with the credit report). The full report of the served model, with
+calibration tables and plots, is in [reports/report.md](reports/report.md).
 
 ### What the results say
 
 1. **Small declines, large effect.** Margins are thin: a 6.35% gross return minus a 6%
-   funding cost. Declining the 17% of loans with the lowest expected return more than
+   funding cost. Declining the 15% to 17% of loans with the lowest expected return about
    doubles net profit.
 
 2. **A calibration check found missing information.** If expected returns were right, the
@@ -67,7 +89,10 @@ every row (AUC 0.683 with the credit report).
      on Lending Club's grade: +0.025 for A, +0.031 for B, +0.017 for C, about 0 for D, -0.016
      for E. When LC's grade disagreed with the model, LC was usually right.
 
-3. **The credit report supplies most of it.** Adding about 30 application-time credit-report
+   ![Return calibration](docs/figures/return_calibration.png)
+   ![Gap by LC grade](docs/figures/gap_by_lc_grade.png)
+
+3. **The credit report supplies most of it.** Adding 34 application-time credit-report
    fields (recent accounts, card usage, recent inquiries, credit limits) raises AUC from 0.665
    to 0.686, the same as copying LC's grade, and net profit from $16.0M to $27.8M. The fields
    start in mid-2012, so this model trains on 2013 only. A control run with basic fields on
@@ -97,7 +122,13 @@ every row (AUC 0.683 with the credit report).
 The served model is XGBoost with the credit report and monotone constraints, **without**
 LC's grade and rate: an underwriting model of its own, rather than one leaning on another
 lender's risk score. Its main drivers (mean absolute contribution to the log-odds) are FICO,
-income, DTI, loan-to-income and accounts opened in the last 24 months.
+income, DTI, loan-to-income and accounts opened in the last 24 months, all pointing in the
+direction a credit analyst would expect.
+
+![What drives the served model](docs/figures/drivers.png)
+
+The figures are drawn by `docs/figures/make_figures.py` from the numbers in the training
+reports, so they can be redrawn without the data file.
 
 ## Run it
 
