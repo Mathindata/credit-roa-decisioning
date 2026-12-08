@@ -1,0 +1,9 @@
+data/
+reports/
+tests/
+.git/
+.github/
+**/__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/

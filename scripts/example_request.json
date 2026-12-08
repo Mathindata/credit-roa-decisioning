@@ -1,0 +1,16 @@
+{
+  "loan_amnt": 12000,
+  "int_rate": 13.5,
+  "annual_inc": 65000,
+  "dti": 18.2,
+  "fico_range_low": 700,
+  "emp_length": "5 years",
+  "home_ownership": "RENT",
+  "verification_status": "Verified",
+  "purpose": "credit_card",
+  "addr_state": "CA",
+  "earliest_cr_line": "Aug-2008",
+  "inq_last_6mths": 1,
+  "revol_util": 45.0,
+  "repeat_prob": 0.3
+}

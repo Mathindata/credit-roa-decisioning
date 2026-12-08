@@ -1,0 +1,12 @@
+# Exact versions, shared by training (your laptop) and serving (Docker).
+# A model pickled with one scikit-learn/xgboost version may not load in another,
+# so keep these identical in both places.
+numpy==2.5.3
+pandas==3.0.5
+pyarrow==26.0.1
+scikit-learn==1.9.1
+xgboost==3.4.1
+joblib==1.6.0
+fastapi==0.165.2
+pydantic==2.13.5
+uvicorn==0.54.0
